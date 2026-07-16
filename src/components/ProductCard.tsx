@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Eye, Heart, RefreshCw, Star, Flame, CheckCircle } from "lucide-react";
+import { Eye, Heart, RefreshCw, Star, Flame, CheckCircle, ShoppingBag } from "lucide-react";
 import { Product, CurrencyCode, formatPrice } from "../types";
 
 interface ProductCardProps {
@@ -11,6 +11,7 @@ interface ProductCardProps {
   onToggleCompare: (product: Product) => void;
   isCompared: boolean;
   currency?: CurrencyCode;
+  onAddToCart: (product: Product, quantity: number, color: string) => void;
 }
 
 export default function ProductCard({
@@ -20,7 +21,8 @@ export default function ProductCard({
   isWishlisted,
   onToggleCompare,
   isCompared,
-  currency = "USD"
+  currency = "USD",
+  onAddToCart
 }: ProductCardProps) {
   const [selectedColorIndex, setSelectedColorIndex] = useState(0);
 
@@ -123,7 +125,7 @@ export default function ProductCard({
         </div>
 
         {/* Pricing, Colors, and Quick Buy row */}
-        <div className="mt-5 pt-4 border-t border-gray-800 flex items-center justify-between">
+        <div className="mt-5 pt-4 border-t border-gray-800 flex items-center justify-between gap-2 flex-wrap">
           
           {/* Luxury Pricing */}
           <div className="flex flex-col">
@@ -149,6 +151,19 @@ export default function ProductCard({
               />
             ))}
           </div>
+
+          {/* Quick Buy Button */}
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onAddToCart(product, 1, product.variantColors[selectedColorIndex] || product.variantColors[0] || "Standard");
+            }}
+            className="flex items-center space-x-1 bg-[#C5A05A]/10 hover:bg-[#C5A05A] border border-[#C5A05A]/30 hover:border-[#C5A05A] text-[#C5A05A] hover:text-black transition-all duration-300 px-2.5 py-1 rounded text-[9px] font-mono uppercase tracking-widest font-semibold cursor-pointer"
+            title="Quickly add masterpiece to cart"
+          >
+            <ShoppingBag className="h-3 w-3" />
+            <span className="text-[8px] font-bold">Quick Buy</span>
+          </button>
 
         </div>
       </div>

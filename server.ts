@@ -109,26 +109,97 @@ function getAI(): GoogleGenAI {
 // Middleware for parsing JSON
 app.use(express.json());
 
+// Custom Request/Response Tracing Middleware
+app.use((req: express.Request, res: express.Response, next: express.NextFunction) => {
+  const originalSend = res.send;
+  const originalJson = res.json;
+  const url = req.originalUrl || req.url;
+
+  console.log(`[Aurelius Server Trace] >>> INCOMING REQUEST: ${req.method} ${url}`);
+  console.log(`[Aurelius Server Trace] Request Headers:`, JSON.stringify(req.headers, null, 2));
+
+  if (req.body && Object.keys(req.body).length > 0) {
+    const safeBody = { ...req.body };
+    if (safeBody.password) safeBody.password = "********";
+    console.log(`[Aurelius Server Trace] Request Payload:`, JSON.stringify(safeBody, null, 2));
+  } else {
+    console.log(`[Aurelius Server Trace] Request Payload: Empty`);
+  }
+
+  // Intercept json responses
+  res.json = function (body): express.Response {
+    console.log(`[Aurelius Server Trace] <<< OUTGOING JSON RESPONSE: ${req.method} ${url} | Status: ${res.statusCode}`);
+    console.log(`[Aurelius Server Trace] Response Headers:`, JSON.stringify(res.getHeaders(), null, 2));
+    
+    // Ensure Content-Type is always application/json
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+
+    try {
+      console.log(`[Aurelius Server Trace] Response Body:`, JSON.stringify(body, null, 2).substring(0, 2000));
+    } catch (e) {
+      console.log(`[Aurelius Server Trace] Response Body: [Failed to stringify response body]`);
+    }
+
+    return originalJson.apply(res, arguments as any);
+  };
+
+  // Intercept send responses
+  res.send = function (body): express.Response {
+    console.log(`[Aurelius Server Trace] <<< OUTGOING SEND RESPONSE: ${req.method} ${url} | Status: ${res.statusCode}`);
+    console.log(`[Aurelius Server Trace] Response Headers:`, JSON.stringify(res.getHeaders(), null, 2));
+
+    if (url.startsWith("/api/")) {
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+    }
+
+    try {
+      if (typeof body === "string") {
+        console.log(`[Aurelius Server Trace] Response Body (String):`, body.substring(0, 1000));
+      } else {
+        console.log(`[Aurelius Server Trace] Response Body (Other):`, String(body).substring(0, 1000));
+      }
+    } catch (e) {
+      console.log(`[Aurelius Server Trace] Response Body: [Failed to print]`);
+    }
+
+    return originalSend.apply(res, arguments as any);
+  };
+
+  next();
+});
+
 // API: Health Check
 app.get("/api/health", (req, res) => {
-  res.json({ status: "ok", timestamp: new Date().toISOString() });
+  res.json({ success: true, status: "ok", timestamp: new Date().toISOString() });
 });
 
 // API: Get custom products from Firestore
 app.get("/api/products", async (req, res) => {
   try {
     if (!db) {
-      return res.json([]);
+      console.warn("[Aurelius Server] WARNING: Database not initialized. Returning empty product dataset.");
+      return res.status(200).json({
+        success: true,
+        message: "Database not initialized yet. Returning empty catalog.",
+        data: []
+      });
     }
     const querySnapshot = await getDocs(collection(db, "products"));
     const products: any[] = [];
     querySnapshot.forEach((docSnap) => {
       products.push({ id: docSnap.id, ...docSnap.data() });
     });
-    res.json(products);
+    res.status(200).json({
+      success: true,
+      message: "Products retrieved successfully from Firestore",
+      data: products
+    });
   } catch (error: any) {
-    console.error("Error getting custom products:", error);
-    res.status(500).json({ error: error.message || "Failed to retrieve products." });
+    console.error("[Aurelius Server Error] Error getting custom products. Stack trace:", error.stack || error);
+    res.status(500).json({
+      success: false,
+      error: error.message || "Failed to retrieve products."
+    });
   }
 });
 
@@ -143,7 +214,10 @@ app.post("/api/products", uploadMulti.fields([{ name: "images", maxCount: 10 }, 
     } = req.body;
 
     if (!name || !price || !description || !category) {
-      return res.status(400).json({ error: "Missing required product fields: name, price, description, category" });
+      return res.status(400).json({
+        success: false,
+        error: "Missing required product fields: name, price, description, category"
+      });
     }
 
     const files = req.files as { [fieldname: string]: Express.Multer.File[] } | undefined;
@@ -161,7 +235,10 @@ app.post("/api/products", uploadMulti.fields([{ name: "images", maxCount: 10 }, 
     }
 
     if (uploadedImages.length === 0) {
-      return res.status(400).json({ error: "At least one product image is required." });
+      return res.status(400).json({
+        success: false,
+        error: "At least one product image is required."
+      });
     }
 
     const parsedPrice = parseFloat(price);
@@ -200,14 +277,27 @@ app.post("/api/products", uploadMulti.fields([{ name: "images", maxCount: 10 }, 
     }
 
     if (!db) {
-      return res.status(500).json({ error: "Database not initialized yet." });
+      return res.status(500).json({
+        success: false,
+        error: "Database not initialized yet."
+      });
     }
 
     const docRef = await addDoc(collection(db, "products"), productData);
-    res.status(201).json({ success: true, id: docRef.id, product: { id: docRef.id, ...productData } });
+    const addedProduct = { id: docRef.id, ...productData };
+    
+    res.status(201).json({
+      success: true,
+      message: `Masterpiece "${name}" added successfully to database`,
+      data: addedProduct,
+      product: addedProduct // keeping product field for front-end compatibility
+    });
   } catch (error: any) {
-    console.error("Error creating custom product:", error);
-    res.status(500).json({ error: error.message || "Failed to create product." });
+    console.error("[Aurelius Server Error] Error creating custom product. Stack trace:", error.stack || error);
+    res.status(500).json({
+      success: false,
+      error: error.message || "Failed to create product."
+    });
   }
 });
 
@@ -224,7 +314,10 @@ app.put("/api/products/:id", uploadMulti.fields([{ name: "images", maxCount: 10 
     } = req.body;
 
     if (!name || !price || !description || !category) {
-      return res.status(400).json({ error: "Missing required product fields: name, price, description, category" });
+      return res.status(400).json({
+        success: false,
+        error: "Missing required product fields: name, price, description, category"
+      });
     }
 
     const files = req.files as { [fieldname: string]: Express.Multer.File[] } | undefined;
@@ -258,7 +351,10 @@ app.put("/api/products/:id", uploadMulti.fields([{ name: "images", maxCount: 10 
     const finalImages = [...preservedImages, ...uploadedImages];
 
     if (finalImages.length === 0) {
-      return res.status(400).json({ error: "Product requires at least one image." });
+      return res.status(400).json({
+        success: false,
+        error: "Product requires at least one image."
+      });
     }
 
     let finalVideo = uploadedVideo;
@@ -304,14 +400,27 @@ app.put("/api/products/:id", uploadMulti.fields([{ name: "images", maxCount: 10 
     }
 
     if (!db) {
-      return res.status(500).json({ error: "Database not initialized yet." });
+      return res.status(500).json({
+        success: false,
+        error: "Database not initialized yet."
+      });
     }
 
     await updateDoc(doc(db, "products", id), productData);
-    res.json({ success: true, id, product: { id, ...productData } });
+    const updatedProduct = { id, ...productData };
+
+    res.status(200).json({
+      success: true,
+      message: `Masterpiece "${name}" updated successfully in database`,
+      data: updatedProduct,
+      product: updatedProduct // keeping product field for front-end compatibility
+    });
   } catch (error: any) {
-    console.error("Error editing custom product:", error);
-    res.status(500).json({ error: error.message || "Failed to edit product." });
+    console.error("[Aurelius Server Error] Error editing custom product. Stack trace:", error.stack || error);
+    res.status(500).json({
+      success: false,
+      error: error.message || "Failed to edit product."
+    });
   }
 });
 
@@ -320,13 +429,23 @@ app.delete("/api/products/:id", async (req, res) => {
   try {
     const { id } = req.params;
     if (!db) {
-      return res.status(500).json({ error: "Database not initialized" });
+      return res.status(500).json({
+        success: false,
+        error: "Database not initialized"
+      });
     }
     await deleteDoc(doc(db, "products", id));
-    res.json({ success: true, message: "Product deleted successfully" });
+    res.status(200).json({
+      success: true,
+      message: "Product deleted successfully from database",
+      data: { id }
+    });
   } catch (error: any) {
-    console.error("Error deleting custom product:", error);
-    res.status(500).json({ error: error.message || "Failed to delete product." });
+    console.error("[Aurelius Server Error] Error deleting custom product. Stack trace:", error.stack || error);
+    res.status(500).json({
+      success: false,
+      error: error.message || "Failed to delete product."
+    });
   }
 });
 
@@ -540,6 +659,15 @@ app.post("/api/ai/diagnose-care", async (req, res) => {
     console.error("Error in AI Leather Care Diagnosis:", error);
     res.status(500).json({ error: error.message || "An error occurred during diagnosis. Please try again." });
   }
+});
+
+// Global Error Handler for API routes to always return JSON instead of HTML
+app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+  console.error("[Aurelius Server Error]:", err);
+  res.status(err.status || err.statusCode || 500).json({
+    success: false,
+    error: err.message || "An unexpected server-side error occurred."
+  });
 });
 
 // Vite Middleware for development mode, otherwise serve static files

@@ -26,6 +26,10 @@ export default function ProductDetailModal({
   const [activeTab, setActiveTab] = useState<"details" | "story" | "care">("details");
   const [reviews, setReviews] = useState<Review[]>(DEFAULT_REVIEWS);
   const [countdownText, setCountdownText] = useState("03h 42m 15s");
+
+  // Hover magnification zoom state
+  const [zoomPos, setZoomPos] = useState({ x: 50, y: 50 });
+  const [isZoomed, setIsZoomed] = useState(false);
   
   // Custom reviews logic
   const [newAuthor, setNewAuthor] = useState("");
@@ -129,13 +133,32 @@ export default function ProductDetailModal({
             
             {/* COLUMN LEFT: Ultra HD Image Gallery (Span 6) */}
             <div className="lg:col-span-6 flex flex-col">
-              <div className="relative aspect-[4/3] bg-[#111111] border border-[#C5A05A]/10 rounded overflow-hidden">
+              <div 
+                className="relative aspect-[4/3] bg-[#111111] border border-[#C5A05A]/10 rounded overflow-hidden cursor-zoom-in"
+                onMouseEnter={() => setIsZoomed(true)}
+                onMouseLeave={() => setIsZoomed(false)}
+                onMouseMove={(e) => {
+                  const { left, top, width, height } = e.currentTarget.getBoundingClientRect();
+                  const x = ((e.clientX - left) / width) * 100;
+                  const y = ((e.clientY - top) / height) * 100;
+                  setZoomPos({ x, y });
+                }}
+              >
                 <img
                   src={product.images[activeImageIndex] || product.image}
                   alt={product.name}
-                  className="w-full h-full object-cover"
+                  className="w-full h-full object-cover transition-transform duration-150 ease-out"
+                  style={{
+                    transformOrigin: `${zoomPos.x}% ${zoomPos.y}%`,
+                    transform: isZoomed ? "scale(2.2)" : "scale(1)"
+                  }}
                   referrerPolicy="no-referrer"
                 />
+                
+                {/* Premium Inspection Hint Overlay */}
+                <div className={`absolute bottom-3 left-3 bg-[#111111]/85 border border-[#C5A05A]/35 text-[#C5A05A] text-[9px] font-mono tracking-widest px-2.5 py-1.5 rounded uppercase pointer-events-none transition-all duration-300 ${isZoomed ? "opacity-0 translate-y-2" : "opacity-100 translate-y-0"}`}>
+                  Hover to Inspect Hide Grain
+                </div>
               </div>
 
               {/* Thumbnails Row */}

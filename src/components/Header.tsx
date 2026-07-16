@@ -14,6 +14,7 @@ interface HeaderProps {
   setActiveTab: (tab: string) => void;
   currency: CurrencyCode;
   onCurrencyChange: (currency: CurrencyCode) => void;
+  lastSynced?: Date | null;
 }
 
 export default function Header({
@@ -27,7 +28,8 @@ export default function Header({
   activeTab,
   setActiveTab,
   currency,
-  onCurrencyChange
+  onCurrencyChange,
+  lastSynced
 }: HeaderProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [isSearchFocused, setIsSearchFocused] = useState(false);
@@ -154,6 +156,12 @@ export default function Header({
               The Journal
             </button>
             <button
+              onClick={() => setActiveTab("tracker")}
+              className={`pb-1 hover:text-[#C5A05A] transition-colors border-b ${activeTab === "tracker" ? "border-[#C5A05A] text-[#C5A05A]" : "border-transparent text-gray-300"}`}
+            >
+              Order Tracker
+            </button>
+            <button
               onClick={() => setActiveTab("admin")}
               className={`pb-1 hover:text-[#C5A05A] transition-colors border-b font-semibold text-amber-500 ${activeTab === "admin" ? "border-[#C5A05A]" : "border-transparent"}`}
             >
@@ -253,12 +261,12 @@ export default function Header({
             </div>
 
             {/* Currency Switcher */}
-            <div className="flex items-center space-x-1 bg-[#222222]/80 border border-[#C5A05A]/25 rounded-md px-2 py-1.5 focus-within:border-[#C5A05A] transition-colors hover:bg-[#2A2A2A]">
+            <div className="group relative flex items-center space-x-1 bg-[#222222]/80 border border-[#C5A05A]/25 rounded-md px-2 py-1.5 focus-within:border-[#C5A05A] transition-colors hover:bg-[#2A2A2A]">
               <Globe className="h-3.5 w-3.5 text-[#C5A05A]" />
               <select
                 value={currency}
                 onChange={(e) => onCurrencyChange(e.target.value as CurrencyCode)}
-                className="bg-transparent text-[10px] font-mono font-bold tracking-wider text-white outline-none border-none pr-1 cursor-pointer focus:ring-0 uppercase"
+                className="bg-transparent text-[10px] font-mono font-bold tracking-wider text-white outline-none border-none pr-1 cursor-pointer focus:ring-0 uppercase animate-none"
               >
                 <option value="USD" className="bg-[#111111] text-white">USD ($)</option>
                 <option value="EUR" className="bg-[#111111] text-white">EUR (€)</option>
@@ -268,6 +276,17 @@ export default function Header({
                 <option value="AUD" className="bg-[#111111] text-white">AUD (A$)</option>
                 <option value="GHS" className="bg-[#111111] text-white">GHS (GH₵)</option>
               </select>
+              
+              {/* Tooltip */}
+              <div className="pointer-events-none absolute top-full left-1/2 z-50 mt-2 -translate-x-1/2 scale-95 opacity-0 transition-all duration-200 group-hover:scale-100 group-hover:opacity-100">
+                <div className="whitespace-nowrap rounded bg-[#111111] border border-[#C5A05A]/30 px-2 py-1 text-[9px] font-mono text-gray-300 shadow-xl">
+                  {lastSynced ? (
+                    <span>Synced: {lastSynced.toLocaleTimeString()}</span>
+                  ) : (
+                    <span>Using default rates</span>
+                  )}
+                </div>
+              </div>
             </div>
 
             {/* Admin Panel Icon */}
@@ -348,6 +367,12 @@ export default function Header({
             className={activeTab === "blog" ? "text-[#C5A05A] font-semibold" : ""}
           >
             Journal
+          </button>
+          <button
+            onClick={() => setActiveTab("tracker")}
+            className={activeTab === "tracker" ? "text-[#C5A05A] font-semibold" : ""}
+          >
+            Tracker
           </button>
           <button
             onClick={() => setActiveTab("admin")}

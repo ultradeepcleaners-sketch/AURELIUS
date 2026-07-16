@@ -11,6 +11,7 @@ import {
 } from "recharts";
 import { Product } from "../types";
 import { DEFAULT_USER } from "../data";
+import { AureliusLogger } from "../utils/AureliusLogger";
 
 // Mock static analytics datasets
 const REVENUE_DATA = [
@@ -504,25 +505,44 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         formData.append("video", videoFile);
       }
 
+      // Detailed logging for request payload (convert form data to keys representation)
+      const payloadLog: Record<string, any> = {};
+      formData.forEach((value, key) => {
+        if (value instanceof File) {
+          payloadLog[key] = `File: ${value.name} (${value.type}, ${value.size} bytes)`;
+        } else {
+          payloadLog[key] = value;
+        }
+      });
+
       let response;
+      let reqMethod = "POST";
+      let reqUrl = "/api/products";
+
       if (editingProduct) {
         // Edit Mode: Send PUT
+        reqMethod = "PUT";
+        reqUrl = `/api/products/${editingProduct.id}`;
         formData.append("existingImages", JSON.stringify(existingImages));
         formData.append("existingVideo", existingVideo || "");
+        
+        // Update payloadLog for log trace
+        payloadLog["existingImages"] = JSON.stringify(existingImages);
+        payloadLog["existingVideo"] = existingVideo || "";
 
-        response = await fetch(`/api/products/${editingProduct.id}`, {
+        response = await fetch(reqUrl, {
           method: "PUT",
           body: formData
         });
       } else {
         // Create Mode: Send POST
-        response = await fetch("/api/products", {
+        response = await fetch(reqUrl, {
           method: "POST",
           body: formData
         });
       }
 
-      const data = await response.json();
+      const data = await safeParseJSON(response, { url: reqUrl, method: reqMethod, payload: payloadLog });
 
       if (response.ok && data.success) {
         if (editingProduct) {
@@ -543,10 +563,131 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         throw new Error(data.error || "Failed to commit product changes to backend.");
       }
     } catch (err: any) {
-      console.error("Failed to upload/edit product:", err);
+      console.error("[Aurelius Client Trace] Failed to upload/edit product. Stack trace:", err.stack || err);
       setUploadError(err.message || "An unexpected error occurred during database writing.");
     } finally {
       setIsUploading(false);
+    }
+  };
+
+  // Helper to safely parse and log server response
+  const safeParseJSON = async (response: Response, requestDetails?: { url: string; method: string; payload?: any }) => {
+    const url = requestDetails?.url || response.url;
+    const method = requestDetails?.method || "UNKNOWN";
+    const status = response.status;
+    const contentType = response.headers.get("content-type") || "";
+
+    console.log(`[Aurelius Client Trace] >>> REQUEST OUTGOING: ${method} ${url}`);
+    if (requestDetails?.payload) {
+      console.log(`[Aurelius Client Trace] REQUEST PAYLOAD:`, JSON.stringify(requestDetails.payload, null, 2));
+    }
+
+    console.log(`[Aurelius Client Trace] <<< RESPONSE INCOMING: ${method} ${url} | Status: ${status} | Content-Type: ${contentType}`);
+    
+    // Log response headers
+    const headersObj: Record<string, string> = {};
+    response.headers.forEach((value, key) => {
+      headersObj[key] = value;
+    });
+    console.log(`[Aurelius Client Trace] RESPONSE HEADERS:`, JSON.stringify(headersObj, null, 2));
+
+    if (status === 204) {
+      console.warn(`[Aurelius Client Trace] Warning: Received 204 No Content. Returning empty success object.`);
+      AureliusLogger.logRequestSuccess({
+        url,
+        method,
+        status,
+        payload: requestDetails?.payload,
+        headers: headersObj,
+        responseBody: { success: true, message: "Transaction succeeded with no content." }
+      });
+      return { success: true, message: "Transaction succeeded with no content." };
+    }
+
+    let rawText = "";
+    try {
+      rawText = await response.text();
+      console.log(`[Aurelius Client Trace] RESPONSE BODY (Raw, up to 2000 chars):`, rawText.substring(0, 2000));
+    } catch (textErr: any) {
+      console.error(`[Aurelius Client Trace] Failed to read response text:`, textErr);
+      const errMsg = `Failed to read response body text: ${textErr.message}`;
+      AureliusLogger.logRequestError({
+        url,
+        method,
+        status,
+        payload: requestDetails?.payload,
+        headers: headersObj,
+        error: errMsg,
+        stack: textErr.stack
+      });
+      throw textErr;
+    }
+
+    if (!rawText || rawText.trim() === "") {
+      const errMsg = `Server returned an empty response (Status: ${status}).`;
+      AureliusLogger.logRequestError({
+        url,
+        method,
+        status,
+        payload: requestDetails?.payload,
+        headers: headersObj,
+        error: errMsg,
+        responseBody: ""
+      });
+      throw new Error(errMsg);
+    }
+
+    if (!contentType.includes("application/json")) {
+      const errMsg = `Server returned non-JSON content: "${contentType}" (Status: ${status}).`;
+      AureliusLogger.logRequestError({
+        url,
+        method,
+        status,
+        payload: requestDetails?.payload,
+        headers: headersObj,
+        error: errMsg,
+        responseBody: rawText
+      });
+      throw new Error(`${errMsg} Body preview: ${rawText.substring(0, 250)}`);
+    }
+
+    try {
+      const parsed = JSON.parse(rawText);
+      if (status >= 400 || (parsed && parsed.success === false)) {
+        AureliusLogger.logRequestError({
+          url,
+          method,
+          status,
+          payload: requestDetails?.payload,
+          headers: headersObj,
+          error: parsed.error || `Server responded with status ${status}`,
+          responseBody: parsed
+        });
+      } else {
+        AureliusLogger.logRequestSuccess({
+          url,
+          method,
+          status,
+          payload: requestDetails?.payload,
+          headers: headersObj,
+          responseBody: parsed
+        });
+      }
+      return parsed;
+    } catch (err: any) {
+      console.error(`[Aurelius Client Trace] JSON Parsing Failed. Stack trace:`, err.stack || err);
+      const errMsg = `Failed to parse response as JSON: ${err.message}`;
+      AureliusLogger.logRequestError({
+        url,
+        method,
+        status,
+        payload: requestDetails?.payload,
+        headers: headersObj,
+        error: errMsg,
+        stack: err.stack,
+        responseBody: rawText
+      });
+      throw new Error(`${errMsg}. Raw body preview: ${rawText.substring(0, 250)}`);
     }
   };
 
@@ -557,11 +698,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     try {
-      const response = await fetch(`/api/products/${id}`, {
+      const reqUrl = `/api/products/${id}`;
+      const response = await fetch(reqUrl, {
         method: "DELETE"
       });
 
-      const data = await response.json();
+      const data = await safeParseJSON(response, { url: reqUrl, method: "DELETE" });
       if (response.ok && data.success) {
         alert("Masterpiece purged successfully from the digital vault.");
         if (onProductDeleted) {
@@ -571,7 +713,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         throw new Error(data.error || "Failed to delete product.");
       }
     } catch (err: any) {
-      console.error("Deletion error:", err);
+      console.error("[Aurelius Client Trace] Deletion error. Stack trace:", err.stack || err);
       alert(`Purging error: ${err.message || "Failed to complete transaction."}`);
     }
   };

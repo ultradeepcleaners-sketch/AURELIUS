@@ -17,6 +17,9 @@ import CraftJourney from "./components/CraftJourney";
 import AtelierLookbook from "./components/AtelierLookbook";
 import CareManualModal from "./components/CareManualModal";
 import CheckoutModal from "./components/CheckoutModal";
+import OrderTracker from "./components/OrderTracker";
+import AureliusDebugConsole from "./components/AureliusDebugConsole";
+import { AureliusLogger } from "./utils/AureliusLogger";
 
 import { Product, CartItem, Review, CurrencyCode, formatPrice, CURRENCY_MAP } from "./types";
 import { PRODUCTS } from "./data";
@@ -29,6 +32,7 @@ export default function App() {
   });
 
   const [rateTrigger, setRateTrigger] = useState(0);
+  const [lastSynced, setLastSynced] = useState<Date | null>(null);
 
   useEffect(() => {
     localStorage.setItem("aurelius_currency", currency);
@@ -57,6 +61,8 @@ export default function App() {
               AUD: CURRENCY_MAP.AUD.rate,
               GHS: CURRENCY_MAP.GHS.rate,
             });
+            // Update last synchronized timestamp
+            setLastSynced(new Date());
             // Trigger state change to force a clean re-render of prices
             setRateTrigger(prev => prev + 1);
           }
@@ -106,16 +112,99 @@ export default function App() {
 
   useEffect(() => {
     const fetchCustomProducts = async () => {
+      const url = "/api/products";
+      const method = "GET";
       try {
-        const res = await fetch("/api/products");
-        if (res.ok) {
-          const customProds = await res.json();
-          if (customProds && customProds.length > 0) {
-            setProducts([...PRODUCTS, ...customProds]);
-          }
+        console.log("[Aurelius Client Trace] Loading custom products from /api/products...");
+        const res = await fetch(url);
+        
+        // Log response headers
+        const headersObj: Record<string, string> = {};
+        res.headers.forEach((value, key) => {
+          headersObj[key] = value;
+        });
+
+        if (res.status === 204) {
+          AureliusLogger.logRequestSuccess({
+            url,
+            method,
+            status: 204,
+            headers: headersObj,
+            responseBody: { success: true, message: "No content" }
+          });
+          return null;
         }
-      } catch (e) {
-        console.error("Failed to load custom products:", e);
+        
+        const contentType = res.headers.get("content-type") || "";
+        console.log(`[Aurelius Client Trace] Response Status: ${res.status} | Content-Type: ${contentType}`);
+        
+        const rawText = await res.text();
+        if (!rawText || rawText.trim() === "") {
+          console.warn("[Aurelius Client Trace] Empty response received from /api/products.");
+          AureliusLogger.logRequestError({
+            url,
+            method,
+            status: res.status,
+            headers: headersObj,
+            error: "Empty response body",
+            responseBody: ""
+          });
+          return;
+        }
+
+        if (!contentType.includes("application/json")) {
+          const errMsg = `Expected JSON but received: "${contentType}"`;
+          console.error(`[Aurelius Client Trace] ${errMsg}. Raw:`, rawText.substring(0, 200));
+          AureliusLogger.logRequestError({
+            url,
+            method,
+            status: res.status,
+            headers: headersObj,
+            error: errMsg,
+            responseBody: rawText
+          });
+          return;
+        }
+
+        const result = JSON.parse(rawText);
+        console.log("[Aurelius Client Trace] Loaded products payload successfully:", result);
+
+        // Log request success or payload error if failure inside response envelope
+        if (res.ok && result && result.success !== false) {
+          AureliusLogger.logRequestSuccess({
+            url,
+            method,
+            status: res.status,
+            headers: headersObj,
+            responseBody: result
+          });
+        } else {
+          AureliusLogger.logRequestError({
+            url,
+            method,
+            status: res.status,
+            headers: headersObj,
+            error: result?.error || "Failed to load products payload",
+            responseBody: result
+          });
+        }
+
+        // Safely extract the array of products from either a direct list or enveloped { success, data } structure
+        const customProds = Array.isArray(result) 
+          ? result 
+          : (result && result.success && Array.isArray(result.data) ? result.data : []);
+
+        if (customProds && customProds.length > 0) {
+          setProducts([...PRODUCTS, ...customProds]);
+        }
+      } catch (e: any) {
+        console.error("[Aurelius Client Trace] Failed to load custom products:", e);
+        AureliusLogger.logRequestError({
+          url,
+          method,
+          error: e.message || "Failed to make network request",
+          stack: e.stack
+        });
       }
     };
     fetchCustomProducts();
@@ -263,6 +352,7 @@ export default function App() {
         setActiveTab={setActiveTab}
         currency={currency}
         onCurrencyChange={setCurrency}
+        lastSynced={lastSynced}
       />
 
       {/* Primary Content Switcher */}
@@ -329,6 +419,7 @@ export default function App() {
                       onToggleCompare={handleToggleCompare}
                       isCompared={!!compareList.find(p => p.id === prod.id)}
                       currency={currency}
+                      onAddToCart={handleAddToCart}
                     />
                   ))}
                 </div>
@@ -438,6 +529,8 @@ export default function App() {
           <BlogAtelier />
         ) : activeTab === "craft" ? (
           <CraftJourney />
+        ) : activeTab === "tracker" ? (
+          <OrderTracker />
         ) : activeTab === "lookbook" ? (
           <AtelierLookbook
             onQuickView={(p) => setActiveViewingProduct(p)}
@@ -574,6 +667,9 @@ export default function App() {
         currentViewingProduct={activeViewingProduct}
         onOpenQuickView={(p) => setActiveViewingProduct(p)}
       />
+
+      {/* FLOATING WIDGET: Aurelius Interceptor Dev Console */}
+      <AureliusDebugConsole />
 
       {/* OVERLAY: Care Manual and Leather Restoration Masterclass */}
       <CareManualModal
